@@ -17,9 +17,14 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
+	"strings"
+	"time"
+
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -36,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	awsv1alpha1 "github.com/d-padmanabhan/s3-bucket-operator/api/v1alpha1"
+	"github.com/d-padmanabhan/s3-bucket-operator/internal/awsclient"
 	"github.com/d-padmanabhan/s3-bucket-operator/internal/controller"
 	// +kubebuilder:scaffold:imports
 )
@@ -61,6 +67,7 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
+	var allowedTargetAWSAccountIDs string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -79,6 +86,12 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	flag.StringVar(
+		&allowedTargetAWSAccountIDs,
+		"allowed-target-aws-account-ids",
+		"",
+		"Comma-separated AWS account IDs that the controller may assume tfc-automation-role in.",
+	)
 	opts := zap.Options{
 		Development: true,
 	}
@@ -154,6 +167,27 @@ func main() {
 		metricsServerOptions.KeyName = metricsCertKey
 	}
 
+	startupCtx, startupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer startupCancel()
+
+	awsConfig, err := awsconfig.LoadDefaultConfig(
+		startupCtx,
+		awsconfig.WithRetryMaxAttempts(5),
+	)
+	if err != nil {
+		setupLog.Error(err, "unable to load AWS configuration")
+		os.Exit(1)
+	}
+
+	s3ClientFactory, err := awsclient.NewCrossAccountS3ClientFactory(
+		awsConfig,
+		parseAllowedTargetAWSAccountIDs(allowedTargetAWSAccountIDs),
+	)
+	if err != nil {
+		setupLog.Error(err, "unable to configure cross-account Amazon S3 clients")
+		os.Exit(1)
+	}
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
@@ -179,8 +213,9 @@ func main() {
 	}
 
 	if err := (&controller.S3BucketReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		S3ClientFactory: s3ClientFactory,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "S3Bucket")
 		os.Exit(1)
@@ -201,4 +236,15 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+func parseAllowedTargetAWSAccountIDs(value string) []string {
+	parts := strings.Split(value, ",")
+	accountIDs := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if accountID := strings.TrimSpace(part); accountID != "" {
+			accountIDs = append(accountIDs, accountID)
+		}
+	}
+	return accountIDs
 }

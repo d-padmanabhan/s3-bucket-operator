@@ -23,13 +23,13 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,34 +37,26 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	awsv1alpha1 "github.com/d-padmanabhan/s3-bucket-operator/api/v1alpha1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"github.com/d-padmanabhan/s3-bucket-operator/internal/awsclient"
 )
 
-// S3BucketReconciler reconciles a S3Bucket object
+// S3BucketReconciler reconciles S3Bucket resources with Amazon S3.
 type S3BucketReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
-
-	// newS3Client can be overridden in tests. If nil, a default implementation is used.
-	newS3Client func(ctx context.Context, region string) (*s3.Client, error)
+	// S3ClientFactory supplies clients authenticated to allowlisted target accounts.
+	S3ClientFactory S3ClientFactory
 }
 
 // +kubebuilder:rbac:groups=aws.techfueled.dev,resources=s3buckets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=aws.techfueled.dev,resources=s3buckets/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=aws.techfueled.dev,resources=s3buckets/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the S3Bucket object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
+// Reconcile moves the target account's Amazon S3 bucket toward the desired state.
 //
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.22.4/pkg/reconcile
 func (r *S3BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
 	bucket := &awsv1alpha1.S3Bucket{}
 	if err := r.Get(ctx, req.NamespacedName, bucket); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -73,104 +65,135 @@ func (r *S3BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 
-	const finalizer = "aws.techfueled.dev/s3bucket-finalizer"
-
 	if bucket.DeletionTimestamp != nil {
-		if bucket.Status.Phase != "Deleting" {
-			bucket.Status.Phase = "Deleting"
-			bucket.Status.ObservedGeneration = bucket.Generation
-			setCondition(&bucket.Status.Conditions, metav1.Condition{
-				Type:               "Ready",
-				Status:             metav1.ConditionFalse,
-				Reason:             "Deleting",
-				Message:            "Deletion in progress",
-				ObservedGeneration: bucket.Generation,
-			})
-			_ = r.Status().Update(ctx, bucket)
-		}
+		return r.reconcileBucketDeletion(ctx, bucket)
+	}
 
-		if !controllerutil.ContainsFinalizer(bucket, finalizer) {
-			return ctrl.Result{}, nil
-		}
+	return r.reconcileBucketDesiredState(ctx, bucket)
+}
 
-		s3c, err := r.getS3Client(ctx, bucket.Spec.Region)
-		if err != nil {
-			log.Error(err, "failed to build AWS S3 client", "region", bucket.Spec.Region)
-			setCondition(&bucket.Status.Conditions, metav1.Condition{
-				Type:               "Ready",
-				Status:             metav1.ConditionFalse,
-				Reason:             "AWSClientInitFailed",
-				Message:            err.Error(),
-				ObservedGeneration: bucket.Generation,
-			})
-			_ = r.Status().Update(ctx, bucket)
-			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-		}
+const (
+	s3BucketFinalizer   = "aws.techfueled.dev/s3bucket-finalizer"
+	awsOperationTimeout = 2 * time.Minute
+)
 
-		if err := ensureBucketDeleted(ctx, s3c, bucket.Spec.BucketName, bucket.Spec.ForceDelete); err != nil {
-			log.Error(err, "failed to delete bucket", "bucketName", bucket.Spec.BucketName)
-			setCondition(&bucket.Status.Conditions, metav1.Condition{
-				Type:               "Ready",
-				Status:             metav1.ConditionFalse,
-				Reason:             "DeleteFailed",
-				Message:            err.Error(),
-				ObservedGeneration: bucket.Generation,
-			})
-			_ = r.Status().Update(ctx, bucket)
-			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
-		}
+func (r *S3BucketReconciler) reconcileBucketDeletion(
+	ctx context.Context,
+	bucket *awsv1alpha1.S3Bucket,
+) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
 
-		controllerutil.RemoveFinalizer(bucket, finalizer)
+	if bucket.Status.Phase != "Deleting" {
+		bucket.Status.Phase = "Deleting"
+		bucket.Status.ObservedGeneration = bucket.Generation
+		setBucketStatusCondition(&bucket.Status.Conditions, metav1.Condition{
+			Type:               "Ready",
+			Status:             metav1.ConditionFalse,
+			Reason:             "Deleting",
+			Message:            "Deletion in progress",
+			ObservedGeneration: bucket.Generation,
+		})
+		if err := r.Status().Update(ctx, bucket); err != nil {
+			return ctrl.Result{}, fmt.Errorf("update deleting status: %w", err)
+		}
+	}
+
+	if !controllerutil.ContainsFinalizer(bucket, s3BucketFinalizer) {
+		return ctrl.Result{}, nil
+	}
+
+	s3Client, result, err := r.s3ClientForBucket(ctx, bucket, true)
+	if err != nil {
+		return result, err
+	}
+	if s3Client == nil {
+		return result, nil
+	}
+
+	awsCtx, cancel := context.WithTimeout(ctx, awsOperationTimeout)
+	defer cancel()
+
+	if err := deleteBucketIfExists(
+		awsCtx,
+		s3Client,
+		bucket.Spec.BucketName,
+		bucket.Spec.TargetAWSAccountID,
+		bucket.Spec.ForceDelete,
+	); err != nil {
+		log.Error(err, "failed to delete bucket",
+			"bucketName", bucket.Spec.BucketName,
+			"targetAWSAccountID", bucket.Spec.TargetAWSAccountID,
+		)
+		setBucketStatusCondition(&bucket.Status.Conditions, metav1.Condition{
+			Type:               "Ready",
+			Status:             metav1.ConditionFalse,
+			Reason:             "DeleteFailed",
+			Message:            "Unable to delete the target Amazon S3 bucket",
+			ObservedGeneration: bucket.Generation,
+		})
+		if statusErr := r.Status().Update(ctx, bucket); statusErr != nil {
+			return ctrl.Result{}, fmt.Errorf("update bucket deletion failure status: %w", statusErr)
+		}
+		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	}
+
+	controllerutil.RemoveFinalizer(bucket, s3BucketFinalizer)
+	if err := r.Update(ctx, bucket); err != nil {
+		return ctrl.Result{}, fmt.Errorf("remove S3Bucket finalizer: %w", err)
+	}
+	return ctrl.Result{}, nil
+}
+
+func (r *S3BucketReconciler) reconcileBucketDesiredState(
+	ctx context.Context,
+	bucket *awsv1alpha1.S3Bucket,
+) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	s3Client, result, err := r.s3ClientForBucket(ctx, bucket, false)
+	if err != nil {
+		return result, err
+	}
+	if s3Client == nil {
+		return result, nil
+	}
+
+	if !controllerutil.ContainsFinalizer(bucket, s3BucketFinalizer) {
+		controllerutil.AddFinalizer(bucket, s3BucketFinalizer)
 		if err := r.Update(ctx, bucket); err != nil {
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("add S3Bucket finalizer: %w", err)
 		}
 		return ctrl.Result{}, nil
 	}
 
-	if !controllerutil.ContainsFinalizer(bucket, finalizer) {
-		controllerutil.AddFinalizer(bucket, finalizer)
-		if err := r.Update(ctx, bucket); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{}, nil
-	}
+	awsCtx, cancel := context.WithTimeout(ctx, awsOperationTimeout)
+	defer cancel()
 
-	s3c, err := r.getS3Client(ctx, bucket.Spec.Region)
+	created, err := ensureBucketExists(
+		awsCtx,
+		s3Client,
+		bucket.Spec.BucketName,
+		bucket.Spec.Region,
+		bucket.Spec.TargetAWSAccountID,
+	)
 	if err != nil {
-		log.Error(err, "failed to build AWS S3 client", "region", bucket.Spec.Region)
-		bucket.Status.Phase = "Failed"
-		bucket.Status.ObservedGeneration = bucket.Generation
-		setCondition(&bucket.Status.Conditions, metav1.Condition{
-			Type:               "Ready",
-			Status:             metav1.ConditionFalse,
-			Reason:             "AWSClientInitFailed",
-			Message:            err.Error(),
-			ObservedGeneration: bucket.Generation,
-		})
-		_ = r.Status().Update(ctx, bucket)
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-	}
-
-	created, err := ensureBucketExists(ctx, s3c, bucket.Spec.BucketName, bucket.Spec.Region)
-	if err != nil {
-		log.Error(err, "failed to ensure bucket exists", "bucketName", bucket.Spec.BucketName)
-		bucket.Status.Phase = "Failed"
-		bucket.Status.ObservedGeneration = bucket.Generation
-		setCondition(&bucket.Status.Conditions, metav1.Condition{
-			Type:               "Ready",
-			Status:             metav1.ConditionFalse,
-			Reason:             "CreateOrCheckFailed",
-			Message:            err.Error(),
-			ObservedGeneration: bucket.Generation,
-		})
-		_ = r.Status().Update(ctx, bucket)
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		log.Error(err, "failed to ensure bucket exists",
+			"bucketName", bucket.Spec.BucketName,
+			"targetAWSAccountID", bucket.Spec.TargetAWSAccountID,
+		)
+		return r.recordBucketFailure(
+			ctx,
+			bucket,
+			"CreateOrCheckFailed",
+			"Unable to create or inspect the target Amazon S3 bucket",
+			30*time.Second,
+		)
 	}
 
 	if created {
 		bucket.Status.Phase = "Creating"
 		bucket.Status.ObservedGeneration = bucket.Generation
-		setCondition(&bucket.Status.Conditions, metav1.Condition{
+		setBucketStatusCondition(&bucket.Status.Conditions, metav1.Condition{
 			Type:               "Ready",
 			Status:             metav1.ConditionFalse,
 			Reason:             "Creating",
@@ -178,44 +201,56 @@ func (r *S3BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			ObservedGeneration: bucket.Generation,
 		})
 		bucket.Status.BucketARN = fmt.Sprintf("arn:aws:s3:::%s", bucket.Spec.BucketName)
-		_ = r.Status().Update(ctx, bucket)
+		if err := r.Status().Update(ctx, bucket); err != nil {
+			return ctrl.Result{}, fmt.Errorf("update bucket creating status: %w", err)
+		}
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
-	if err := ensureVersioning(ctx, s3c, bucket.Spec.BucketName, bucket.Spec.Versioning); err != nil {
-		log.Error(err, "failed to reconcile bucket versioning", "bucketName", bucket.Spec.BucketName)
-		bucket.Status.Phase = "Failed"
-		bucket.Status.ObservedGeneration = bucket.Generation
-		setCondition(&bucket.Status.Conditions, metav1.Condition{
-			Type:               "Ready",
-			Status:             metav1.ConditionFalse,
-			Reason:             "VersioningSyncFailed",
-			Message:            err.Error(),
-			ObservedGeneration: bucket.Generation,
-		})
-		_ = r.Status().Update(ctx, bucket)
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	if err := reconcileBucketVersioning(
+		awsCtx,
+		s3Client,
+		bucket.Spec.BucketName,
+		bucket.Spec.TargetAWSAccountID,
+		bucket.Spec.Versioning,
+	); err != nil {
+		log.Error(err, "failed to reconcile bucket versioning",
+			"bucketName", bucket.Spec.BucketName,
+			"targetAWSAccountID", bucket.Spec.TargetAWSAccountID,
+		)
+		return r.recordBucketFailure(
+			ctx,
+			bucket,
+			"VersioningSyncFailed",
+			"Unable to reconcile Amazon S3 bucket versioning",
+			30*time.Second,
+		)
 	}
 
-	if err := ensureTags(ctx, s3c, bucket.Spec.BucketName, bucket.Spec.Tags); err != nil {
-		log.Error(err, "failed to reconcile bucket tags", "bucketName", bucket.Spec.BucketName)
-		bucket.Status.Phase = "Failed"
-		bucket.Status.ObservedGeneration = bucket.Generation
-		setCondition(&bucket.Status.Conditions, metav1.Condition{
-			Type:               "Ready",
-			Status:             metav1.ConditionFalse,
-			Reason:             "TagsSyncFailed",
-			Message:            err.Error(),
-			ObservedGeneration: bucket.Generation,
-		})
-		_ = r.Status().Update(ctx, bucket)
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	if err := reconcileBucketTags(
+		awsCtx,
+		s3Client,
+		bucket.Spec.BucketName,
+		bucket.Spec.TargetAWSAccountID,
+		bucket.Spec.Tags,
+	); err != nil {
+		log.Error(err, "failed to reconcile bucket tags",
+			"bucketName", bucket.Spec.BucketName,
+			"targetAWSAccountID", bucket.Spec.TargetAWSAccountID,
+		)
+		return r.recordBucketFailure(
+			ctx,
+			bucket,
+			"TagsSyncFailed",
+			"Unable to reconcile Amazon S3 bucket tags",
+			30*time.Second,
+		)
 	}
 
 	bucket.Status.Phase = "Ready"
 	bucket.Status.BucketARN = fmt.Sprintf("arn:aws:s3:::%s", bucket.Spec.BucketName)
 	bucket.Status.ObservedGeneration = bucket.Generation
-	setCondition(&bucket.Status.Conditions, metav1.Condition{
+	setBucketStatusCondition(&bucket.Status.Conditions, metav1.Condition{
 		Type:               "Ready",
 		Status:             metav1.ConditionTrue,
 		Reason:             "Reconciled",
@@ -224,35 +259,114 @@ func (r *S3BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	})
 
 	if err := r.Status().Update(ctx, bucket); err != nil {
-		return ctrl.Result{}, err
+		return ctrl.Result{}, fmt.Errorf("update reconciled bucket status: %w", err)
 	}
-
 	return ctrl.Result{}, nil
 }
 
-func (r *S3BucketReconciler) getS3Client(ctx context.Context, region string) (*s3.Client, error) {
-	if r.newS3Client != nil {
-		return r.newS3Client(ctx, region)
+func (r *S3BucketReconciler) s3ClientForBucket(
+	ctx context.Context,
+	bucket *awsv1alpha1.S3Bucket,
+	deleting bool,
+) (*s3.Client, ctrl.Result, error) {
+	if r.S3ClientFactory == nil {
+		return nil, ctrl.Result{}, errors.New("S3 client factory is required")
 	}
 
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
-	if err != nil {
-		return nil, err
+	clientCtx, cancel := context.WithTimeout(ctx, awsOperationTimeout)
+	defer cancel()
+
+	s3Client, err := r.S3ClientFactory.ClientForTargetAccount(
+		clientCtx,
+		bucket.Spec.TargetAWSAccountID,
+		bucket.Spec.Region,
+	)
+	if err == nil {
+		return s3Client, ctrl.Result{}, nil
 	}
-	return s3.NewFromConfig(cfg), nil
+
+	logf.FromContext(ctx).Error(err, "failed to create cross-account Amazon S3 client",
+		"region", bucket.Spec.Region,
+		"targetAWSAccountID", bucket.Spec.TargetAWSAccountID,
+	)
+
+	if errors.Is(err, awsclient.ErrTargetAWSAccountNotAllowed) {
+		if !deleting {
+			bucket.Status.Phase = "Failed"
+		}
+		bucket.Status.ObservedGeneration = bucket.Generation
+		setBucketStatusCondition(&bucket.Status.Conditions, metav1.Condition{
+			Type:               "Ready",
+			Status:             metav1.ConditionFalse,
+			Reason:             "TargetAccountNotAllowed",
+			Message:            "Target AWS account is not allowed by the controller",
+			ObservedGeneration: bucket.Generation,
+		})
+		if statusErr := r.Status().Update(ctx, bucket); statusErr != nil {
+			return nil, ctrl.Result{}, fmt.Errorf("update target account denial status: %w", statusErr)
+		}
+		return nil, ctrl.Result{}, nil
+	}
+
+	if !deleting {
+		bucket.Status.Phase = "Failed"
+	}
+	bucket.Status.ObservedGeneration = bucket.Generation
+	setBucketStatusCondition(&bucket.Status.Conditions, metav1.Condition{
+		Type:               "Ready",
+		Status:             metav1.ConditionFalse,
+		Reason:             "AWSClientInitFailed",
+		Message:            "Unable to assume the target AWS account role",
+		ObservedGeneration: bucket.Generation,
+	})
+	if statusErr := r.Status().Update(ctx, bucket); statusErr != nil {
+		return nil, ctrl.Result{}, fmt.Errorf("update AWS client failure status: %w", statusErr)
+	}
+	return nil, ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
 
-func setCondition(conditions *[]metav1.Condition, c metav1.Condition) {
-	c.LastTransitionTime = metav1.Now()
-	meta.SetStatusCondition(conditions, c)
+func (r *S3BucketReconciler) recordBucketFailure(
+	ctx context.Context,
+	bucket *awsv1alpha1.S3Bucket,
+	reason string,
+	message string,
+	requeueAfter time.Duration,
+) (ctrl.Result, error) {
+	bucket.Status.Phase = "Failed"
+	bucket.Status.ObservedGeneration = bucket.Generation
+	setBucketStatusCondition(&bucket.Status.Conditions, metav1.Condition{
+		Type:               "Ready",
+		Status:             metav1.ConditionFalse,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: bucket.Generation,
+	})
+	if err := r.Status().Update(ctx, bucket); err != nil {
+		return ctrl.Result{}, fmt.Errorf("update bucket failure status: %w", err)
+	}
+	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
-func ensureBucketExists(ctx context.Context, s3c *s3.Client, bucketName string, region string) (bool, error) {
-	_, err := s3c.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucketName)})
+func setBucketStatusCondition(conditions *[]metav1.Condition, condition metav1.Condition) {
+	condition.LastTransitionTime = metav1.Now()
+	meta.SetStatusCondition(conditions, condition)
+}
+
+func ensureBucketExists(
+	ctx context.Context,
+	s3Client S3BucketAPI,
+	bucketName string,
+	region string,
+	expectedBucketOwner string,
+) (bool, error) {
+	_, err := s3Client.HeadBucket(ctx, &s3.HeadBucketInput{
+		Bucket:              aws.String(bucketName),
+		ExpectedBucketOwner: aws.String(expectedBucketOwner),
+	})
 	if err == nil {
 		return false, nil
 	}
-	if !isS3NotFound(err) {
+	if !isBucketNotFoundError(err) {
 		return false, err
 	}
 
@@ -264,7 +378,7 @@ func ensureBucketExists(ctx context.Context, s3c *s3.Client, bucketName string, 
 		}
 	}
 
-	_, err = s3c.CreateBucket(ctx, in)
+	_, err = s3Client.CreateBucket(ctx, in)
 	if err == nil {
 		return true, nil
 	}
@@ -277,8 +391,17 @@ func ensureBucketExists(ctx context.Context, s3c *s3.Client, bucketName string, 
 	return false, err
 }
 
-func ensureVersioning(ctx context.Context, s3c *s3.Client, bucketName string, enabled bool) error {
-	out, err := s3c.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: aws.String(bucketName)})
+func reconcileBucketVersioning(
+	ctx context.Context,
+	s3Client S3BucketAPI,
+	bucketName string,
+	expectedBucketOwner string,
+	enabled bool,
+) error {
+	out, err := s3Client.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{
+		Bucket:              aws.String(bucketName),
+		ExpectedBucketOwner: aws.String(expectedBucketOwner),
+	})
 	if err != nil {
 		return err
 	}
@@ -292,8 +415,9 @@ func ensureVersioning(ctx context.Context, s3c *s3.Client, bucketName string, en
 		return nil
 	}
 
-	_, err = s3c.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
-		Bucket: aws.String(bucketName),
+	_, err = s3Client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
+		Bucket:              aws.String(bucketName),
+		ExpectedBucketOwner: aws.String(expectedBucketOwner),
 		VersioningConfiguration: &s3types.VersioningConfiguration{
 			Status: want,
 		},
@@ -301,11 +425,20 @@ func ensureVersioning(ctx context.Context, s3c *s3.Client, bucketName string, en
 	return err
 }
 
-func ensureTags(ctx context.Context, s3c *s3.Client, bucketName string, tags map[string]string) error {
+func reconcileBucketTags(
+	ctx context.Context,
+	s3Client S3BucketAPI,
+	bucketName string,
+	expectedBucketOwner string,
+	tags map[string]string,
+) error {
 	if len(tags) == 0 {
 		// Best-effort delete (no-op if none set).
-		_, err := s3c.DeleteBucketTagging(ctx, &s3.DeleteBucketTaggingInput{Bucket: aws.String(bucketName)})
-		if err != nil && !isS3NotFound(err) {
+		_, err := s3Client.DeleteBucketTagging(ctx, &s3.DeleteBucketTaggingInput{
+			Bucket:              aws.String(bucketName),
+			ExpectedBucketOwner: aws.String(expectedBucketOwner),
+		})
+		if err != nil && !isBucketNotFoundError(err) {
 			return err
 		}
 		return nil
@@ -316,8 +449,9 @@ func ensureTags(ctx context.Context, s3c *s3.Client, bucketName string, tags map
 		awsTags = append(awsTags, s3types.Tag{Key: aws.String(k), Value: aws.String(v)})
 	}
 
-	_, err := s3c.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{
-		Bucket: aws.String(bucketName),
+	_, err := s3Client.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{
+		Bucket:              aws.String(bucketName),
+		ExpectedBucketOwner: aws.String(expectedBucketOwner),
 		Tagging: &s3types.Tagging{
 			TagSet: awsTags,
 		},
@@ -325,35 +459,53 @@ func ensureTags(ctx context.Context, s3c *s3.Client, bucketName string, tags map
 	return err
 }
 
-func ensureBucketDeleted(ctx context.Context, s3c *s3.Client, bucketName string, forceDelete bool) error {
-	_, err := s3c.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucketName)})
+func deleteBucketIfExists(
+	ctx context.Context,
+	s3Client S3BucketAPI,
+	bucketName string,
+	expectedBucketOwner string,
+	forceDelete bool,
+) error {
+	_, err := s3Client.HeadBucket(ctx, &s3.HeadBucketInput{
+		Bucket:              aws.String(bucketName),
+		ExpectedBucketOwner: aws.String(expectedBucketOwner),
+	})
 	if err != nil {
-		if isS3NotFound(err) {
+		if isBucketNotFoundError(err) {
 			return nil
 		}
 		return err
 	}
 
 	if forceDelete {
-		if err := emptyBucket(ctx, s3c, bucketName); err != nil {
+		if err := deleteAllBucketObjectVersions(ctx, s3Client, bucketName, expectedBucketOwner); err != nil {
 			return err
 		}
 	}
 
-	_, err = s3c.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucketName)})
-	if err != nil && isS3NotFound(err) {
+	_, err = s3Client.DeleteBucket(ctx, &s3.DeleteBucketInput{
+		Bucket:              aws.String(bucketName),
+		ExpectedBucketOwner: aws.String(expectedBucketOwner),
+	})
+	if err != nil && isBucketNotFoundError(err) {
 		return nil
 	}
 	return err
 }
 
-func emptyBucket(ctx context.Context, s3c *s3.Client, bucketName string) error {
-	p := s3.NewListObjectVersionsPaginator(s3c, &s3.ListObjectVersionsInput{
-		Bucket: aws.String(bucketName),
+func deleteAllBucketObjectVersions(
+	ctx context.Context,
+	s3Client S3BucketAPI,
+	bucketName string,
+	expectedBucketOwner string,
+) error {
+	paginator := s3.NewListObjectVersionsPaginator(s3Client, &s3.ListObjectVersionsInput{
+		Bucket:              aws.String(bucketName),
+		ExpectedBucketOwner: aws.String(expectedBucketOwner),
 	})
 
-	for p.HasMorePages() {
-		page, err := p.NextPage(ctx)
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(ctx)
 		if err != nil {
 			return err
 		}
@@ -370,8 +522,9 @@ func emptyBucket(ctx context.Context, s3c *s3.Client, bucketName string) error {
 			continue
 		}
 
-		_, err = s3c.DeleteObjects(ctx, &s3.DeleteObjectsInput{
-			Bucket: aws.String(bucketName),
+		_, err = s3Client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket:              aws.String(bucketName),
+			ExpectedBucketOwner: aws.String(expectedBucketOwner),
 			Delete: &s3types.Delete{
 				Objects: objects,
 				Quiet:   aws.Bool(true),
@@ -385,7 +538,7 @@ func emptyBucket(ctx context.Context, s3c *s3.Client, bucketName string) error {
 	return nil
 }
 
-func isS3NotFound(err error) bool {
+func isBucketNotFoundError(err error) bool {
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.ErrorCode() {
