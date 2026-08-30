@@ -51,6 +51,7 @@ metadata:
 spec:
   bucketName: my-app-assets-prod
   region: us-east-1
+  targetAWSAccountID: "111122223333"
 ```
 
 Without a controller, this CR just sits in etcd doing nothing. Kubernetes stores
@@ -105,6 +106,7 @@ would operate a specific system.
 │  │                 CR (Instance in etcd)                    │  │
 │  │   name: my-app-assets                                    │  │
 │  │   spec.bucketName: my-app-assets-prod                    │  │
+│  │   spec.targetAWSAccountID: 111122223333                  │  │
 │  └─────────────────────────────────────────────────────────┘  │
 │                          │                                     │
 │                 controller detects change                       │

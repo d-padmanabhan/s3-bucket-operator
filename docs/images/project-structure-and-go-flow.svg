@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title description">
+  <title id="title">S3 bucket operator project structure and Go code flow</title>
+  <desc id="description">A folder map, numbered Go startup and reconciliation flow, and a plain-language finalizer deletion sequence.</desc>
+  <defs>
+    <filter id="rough" x="-2%" y="-2%" width="104%" height="104%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="1" seed="8" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.2"/>
+    </filter>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0 0 L10 4 L0 8 Z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0 0 L10 4 L0 8 Z" fill="#238636"/>
+    </marker>
+    <marker id="arrow-red" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0 0 L10 4 L0 8 Z" fill="#cf222e"/>
+    </marker>
+    <style>
+      .title { font: 700 30px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #1f2328; }
+      .panel-title { font: 700 21px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #1f2328; }
+      .heading { font: 700 16px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #1f2328; }
+      .text { font: 14px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #24292f; }
+      .small { font: 12px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #57606a; }
+      .number { font: 700 14px Arial, sans-serif; fill: #ffffff; text-anchor: middle; dominant-baseline: middle; }
+      .panel { fill: #ffffff; stroke: #24292f; stroke-width: 2; rx: 16; filter: url(#rough); }
+      .box { fill: #f6f8fa; stroke: #57606a; stroke-width: 1.7; rx: 10; filter: url(#rough); }
+      .box-blue { fill: #eef4ff; stroke: #2563eb; stroke-width: 2; rx: 10; filter: url(#rough); }
+      .box-green { fill: #effaf2; stroke: #238636; stroke-width: 2; rx: 10; filter: url(#rough); }
+      .box-orange { fill: #fff7e6; stroke: #ff9900; stroke-width: 2; rx: 10; filter: url(#rough); }
+      .box-red { fill: #fff1f2; stroke: #cf222e; stroke-width: 2; rx: 10; filter: url(#rough); }
+      .blue { fill: none; stroke: #2563eb; stroke-width: 2.2; marker-end: url(#arrow-blue); }
+      .green { fill: none; stroke: #238636; stroke-width: 2.2; marker-end: url(#arrow-green); }
+      .red { fill: none; stroke: #cf222e; stroke-width: 2.2; marker-end: url(#arrow-red); }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" fill="#ffffff"/>
+  <text x="800" y="46" class="title" text-anchor="middle">S3 Bucket Operator: folders and Go code flow</text>
+
+  <!-- Folder map -->
+  <rect x="18" y="70" width="500" height="905" class="panel"/>
+  <circle cx="50" cy="104" r="18" fill="#2563eb"/><text x="50" y="104" class="number">A</text>
+  <text x="78" y="111" class="panel-title">What each folder means</text>
+
+  <rect x="45" y="138" width="445" height="67" class="box-blue"/>
+  <text x="62" y="161" class="heading">cmd/</text>
+  <text x="138" y="161" class="text">Program entrance</text>
+  <text x="62" y="184" class="small">main.go reads flags, loads AWS config, and starts the manager.</text>
+
+  <rect x="45" y="218" width="445" height="67" class="box-blue"/>
+  <text x="62" y="241" class="heading">api/v1alpha1/</text>
+  <text x="195" y="241" class="text">Kubernetes API contract</text>
+  <text x="62" y="264" class="small">Spec, status, validation markers, registration, and generated copies.</text>
+
+  <rect x="45" y="298" width="445" height="86" class="box-green"/>
+  <text x="62" y="321" class="heading">internal/controller/</text>
+  <text x="235" y="321" class="text">Operator brain</text>
+  <text x="62" y="344" class="small">Watches S3Bucket objects and reconciles create, update, or delete.</text>
+  <text x="62" y="365" class="small">Small S3 interfaces make AWS behavior testable.</text>
+
+  <rect x="45" y="397" width="445" height="86" class="box-orange"/>
+  <text x="62" y="420" class="heading">internal/awsclient/</text>
+  <text x="226" y="420" class="text">AWS identity boundary</text>
+  <text x="62" y="443" class="small">Checks the account allowlist, assumes the fixed role, and caches</text>
+  <text x="62" y="464" class="small">temporary credentials before creating an Amazon S3 client.</text>
+
+  <rect x="45" y="496" width="445" height="170" class="box"/>
+  <text x="62" y="519" class="heading">config/</text>
+  <text x="126" y="519" class="text">Kubernetes installation material</text>
+  <text x="62" y="544" class="small">crd/bases/ - generated schema; crd/ also has Kustomize config</text>
+  <text x="62" y="565" class="small">manager/ - controller Deployment and flags</text>
+  <text x="62" y="586" class="small">rbac/ - ServiceAccount and Kubernetes permissions</text>
+  <text x="62" y="607" class="small">samples/ - example S3Bucket object</text>
+  <text x="62" y="628" class="small">default/ - combines resources with Kustomize</text>
+  <text x="62" y="649" class="small">network-policy/ and prometheus/ - optional operations controls</text>
+
+  <rect x="45" y="679" width="445" height="67" class="box"/>
+  <text x="62" y="702" class="heading">docs/</text>
+  <text x="126" y="702" class="text">Explanations and diagrams</text>
+  <text x="62" y="725" class="small">concepts.md explains terms; images/ stores editable SVG diagrams.</text>
+
+  <rect x="45" y="759" width="445" height="67" class="box"/>
+  <text x="62" y="782" class="heading">test/</text>
+  <text x="122" y="782" class="text">Whole-operator checks</text>
+  <text x="62" y="805" class="small">e2e/ exercises a cluster; utils/ provides test support functions.</text>
+
+  <rect x="45" y="839" width="445" height="47" class="box"/>
+  <text x="62" y="862" class="heading">hack/</text>
+  <text x="126" y="862" class="small">Code-generation support files used by controller-gen.</text>
+
+  <rect x="45" y="896" width="445" height="58" class="box"/>
+  <text x="62" y="917" class="heading">Tooling + metadata</text>
+  <text x="62" y="936" class="small">.devcontainer/ local setup | .github/workflows/ CI | bin/ tools</text>
+  <text x="62" y="951" class="small">.git/ version history | .agent/ local audit | root files configure builds</text>
+
+  <!-- Go flow -->
+  <rect x="535" y="70" width="500" height="905" class="panel"/>
+  <circle cx="567" cy="104" r="18" fill="#238636"/><text x="567" y="104" class="number">B</text>
+  <text x="595" y="111" class="panel-title">How the Go code flows</text>
+
+  <rect x="605" y="144" width="360" height="68" class="box-blue"/>
+  <circle cx="630" cy="178" r="15" fill="#238636"/><text x="630" y="178" class="number">1</text>
+  <text x="662" y="172" class="heading">cmd/main.go</text>
+  <text x="662" y="194" class="small">Parse flags and load default AWS configuration.</text>
+
+  <path d="M785 212 L785 246" class="green"/>
+  <rect x="605" y="246" width="360" height="68" class="box-green"/>
+  <circle cx="630" cy="280" r="15" fill="#238636"/><text x="630" y="280" class="number">2</text>
+  <text x="662" y="274" class="heading">Build dependencies</text>
+  <text x="662" y="296" class="small">Create the S3 client factory, manager, and reconciler.</text>
+
+  <path d="M785 314 L785 348" class="green"/>
+  <rect x="605" y="348" width="360" height="68" class="box-green"/>
+  <circle cx="630" cy="382" r="15" fill="#238636"/><text x="630" y="382" class="number">3</text>
+  <text x="662" y="376" class="heading">Manager watches Kubernetes</text>
+  <text x="662" y="398" class="small">An S3Bucket event is placed on the reconcile queue.</text>
+
+  <path d="M785 416 L785 450" class="green"/>
+  <rect x="605" y="450" width="360" height="76" class="box-green"/>
+  <circle cx="630" cy="488" r="15" fill="#238636"/><text x="630" y="488" class="number">4</text>
+  <text x="662" y="480" class="heading">Reconcile fetches the resource</text>
+  <text x="662" y="502" class="small">Choose desired-state or deletion flow.</text>
+
+  <path d="M785 526 L785 560" class="green"/>
+  <rect x="605" y="560" width="360" height="88" class="box-orange"/>
+  <circle cx="630" cy="604" r="15" fill="#ff9900"/><text x="630" y="604" class="number">5</text>
+  <text x="662" y="588" class="heading">ClientForTargetAccount</text>
+  <text x="662" y="610" class="small">Validate account, check allowlist, then call STS.</text>
+  <text x="662" y="631" class="small">Reuse cached temporary credentials when valid.</text>
+
+  <path d="M785 648 L785 682" class="green"/>
+  <rect x="605" y="682" width="360" height="88" class="box-orange"/>
+  <circle cx="630" cy="726" r="15" fill="#ff9900"/><text x="630" y="726" class="number">6</text>
+  <text x="662" y="710" class="heading">Finalizer gate, then Amazon S3</text>
+  <text x="662" y="732" class="small">Normal: add a missing finalizer and return.</text>
+  <text x="662" y="753" class="small">Next event calls S3; deletion keeps its finalizer.</text>
+
+  <path d="M785 770 L785 804" class="green"/>
+  <rect x="605" y="804" width="360" height="88" class="box-blue"/>
+  <circle cx="630" cy="848" r="15" fill="#2563eb"/><text x="630" y="848" class="number">7</text>
+  <text x="662" y="832" class="heading">Write state or finish deletion</text>
+  <text x="662" y="854" class="small">Update status after normal S3 operations.</text>
+  <text x="662" y="875" class="small">Remove finalizer only after deletion cleanup.</text>
+
+  <path d="M605 848 C560 848 560 382 605 382" fill="none" stroke="#238636" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrow-green)"/>
+  <text x="552" y="620" class="small" transform="rotate(-90 552 620)">next event or timed retry</text>
+
+  <!-- Finalizer flow -->
+  <rect x="1052" y="70" width="530" height="905" class="panel"/>
+  <circle cx="1084" cy="104" r="18" fill="#cf222e"/><text x="1084" y="104" class="number">C</text>
+  <text x="1112" y="111" class="panel-title">Finalizer, in plain language</text>
+
+  <rect x="1090" y="143" width="455" height="98" class="box-red"/>
+  <text x="1318" y="170" class="heading" text-anchor="middle">A finalizer is a "do not delete yet" note.</text>
+  <text x="1318" y="196" class="text" text-anchor="middle">Kubernetes pauses deletion while the controller</text>
+  <text x="1318" y="218" class="text" text-anchor="middle">cleans up the real Amazon S3 bucket.</text>
+
+  <rect x="1132" y="286" width="370" height="67" class="box-blue"/>
+  <circle cx="1157" cy="320" r="15" fill="#cf222e"/><text x="1157" y="320" class="number">1</text>
+  <text x="1188" y="313" class="heading">User deletes S3Bucket</text>
+  <text x="1188" y="335" class="small">Kubernetes marks it Terminating.</text>
+
+  <path d="M1317 353 L1317 392" class="red"/>
+  <rect x="1132" y="392" width="370" height="75" class="box-red"/>
+  <circle cx="1157" cy="430" r="15" fill="#cf222e"/><text x="1157" y="430" class="number">2</text>
+  <text x="1188" y="417" class="heading">Finalizer holds the record</text>
+  <text x="1188" y="439" class="small">The Kubernetes object remains available</text>
+  <text x="1188" y="457" class="small">so the controller knows what to clean up.</text>
+
+  <path d="M1317 467 L1317 506" class="red"/>
+  <rect x="1132" y="506" width="370" height="75" class="box-orange"/>
+  <circle cx="1157" cy="544" r="15" fill="#ff9900"/><text x="1157" y="544" class="number">3</text>
+  <text x="1188" y="531" class="heading">Controller cleans Amazon S3</text>
+  <text x="1188" y="553" class="small">Optionally empty the bucket, then delete it.</text>
+  <text x="1188" y="571" class="small">Failures leave the finalizer for a safe retry.</text>
+
+  <path d="M1317 581 L1317 620" class="red"/>
+  <rect x="1132" y="620" width="370" height="75" class="box-green"/>
+  <circle cx="1157" cy="658" r="15" fill="#238636"/><text x="1157" y="658" class="number">4</text>
+  <text x="1188" y="645" class="heading">Controller removes finalizer</text>
+  <text x="1188" y="667" class="small">Only after S3 deletion succeeds or the</text>
+  <text x="1188" y="685" class="small">bucket is already gone.</text>
+
+  <path d="M1317 695 L1317 734" class="red"/>
+  <rect x="1132" y="734" width="370" height="67" class="box-green"/>
+  <circle cx="1157" cy="768" r="15" fill="#238636"/><text x="1157" y="768" class="number">5</text>
+  <text x="1188" y="761" class="heading">Kubernetes finishes deletion</text>
+  <text x="1188" y="783" class="small">The S3Bucket record can now disappear.</text>
+
+  <rect x="1090" y="842" width="455" height="92" fill="#fff8c5" stroke="#9a6700" stroke-width="1.7" stroke-dasharray="7 5" rx="10"/>
+  <text x="1318" y="869" class="heading" text-anchor="middle">Why this matters</text>
+  <text x="1318" y="894" class="text" text-anchor="middle">Without the finalizer, Kubernetes could erase the</text>
+  <text x="1318" y="916" class="text" text-anchor="middle">record first and leave an unmanaged S3 bucket behind.</text>
+
+  <text x="800" y="991" class="small" text-anchor="middle">Solid arrows show execution order. Dashed arrows show the repeating control loop.</text>
+</svg>

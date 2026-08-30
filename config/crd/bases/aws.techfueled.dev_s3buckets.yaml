@@ -72,6 +72,15 @@ spec:
                   type: string
                 description: tags are applied to the bucket.
                 type: object
+              targetAWSAccountID:
+                description: |-
+                  targetAWSAccountID is the 12-digit AWS account ID where the bucket is managed.
+                  The controller assumes arn:aws:iam::<account-id>:role/tfc-automation-role in this account.
+                pattern: ^[0-9]{12}$
+                type: string
+                x-kubernetes-validations:
+                - message: targetAWSAccountID is immutable
+                  rule: self == oldSelf
               versioning:
                 default: false
                 description: versioning enables S3 versioning when true.
@@ -79,6 +88,7 @@ spec:
             required:
             - bucketName
             - region
+            - targetAWSAccountID
             type: object
           status:
             description: status defines the observed state of S3Bucket

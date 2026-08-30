@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -38,7 +39,7 @@ var _ = Describe("S3Bucket Controller", func() {
 
 		typeNamespacedName := types.NamespacedName{
 			Name:      resourceName,
-			Namespace: "default", // TODO(user):Modify as needed
+			Namespace: "default",
 		}
 		s3bucket := &awsv1alpha1.S3Bucket{}
 
@@ -52,11 +53,12 @@ var _ = Describe("S3Bucket Controller", func() {
 						Namespace: "default",
 					},
 					Spec: awsv1alpha1.S3BucketSpec{
-						BucketName:  "acme-test-bucket-123456",
-						Region:      "us-east-1",
-						Versioning:  false,
-						ForceDelete: false,
-						Tags:        map[string]string{"env": "test"},
+						BucketName:         "acme-test-bucket-123456",
+						Region:             "us-east-1",
+						TargetAWSAccountID: "111122223333",
+						Versioning:         false,
+						ForceDelete:        false,
+						Tags:               map[string]string{"env": "test"},
 					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
@@ -81,16 +83,73 @@ var _ = Describe("S3Bucket Controller", func() {
 		It("should successfully reconcile the resource", func() {
 			By("Reconciling the created resource")
 			controllerReconciler := &S3BucketReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
+				Client:          k8sClient,
+				Scheme:          k8sClient.Scheme(),
+				S3ClientFactory: &recordingS3ClientFactory{client: s3.New(s3.Options{Region: "us-east-1"})},
 			}
 
 			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
 				NamespacedName: typeNamespacedName,
 			})
 			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
+
+			updated := &awsv1alpha1.S3Bucket{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, updated)).To(Succeed())
+			Expect(updated.Finalizers).To(ContainElement(s3BucketFinalizer))
+		})
+	})
+
+	Context("When validating the target AWS account", func() {
+		It("requires a target account ID", func() {
+			resource := &awsv1alpha1.S3Bucket{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "missing-target-account",
+					Namespace: "default",
+				},
+				Spec: awsv1alpha1.S3BucketSpec{
+					BucketName: "acme-missing-account-123456",
+					Region:     "us-east-1",
+				},
+			}
+
+			Expect(k8sClient.Create(ctx, resource)).NotTo(Succeed())
+		})
+
+		It("rejects an invalid account ID", func() {
+			resource := &awsv1alpha1.S3Bucket{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "invalid-target-account",
+					Namespace: "default",
+				},
+				Spec: awsv1alpha1.S3BucketSpec{
+					BucketName:         "acme-invalid-account-123456",
+					Region:             "us-east-1",
+					TargetAWSAccountID: "not-an-account",
+				},
+			}
+
+			Expect(k8sClient.Create(ctx, resource)).NotTo(Succeed())
+		})
+
+		It("prevents changing the target account after creation", func() {
+			resource := &awsv1alpha1.S3Bucket{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "immutable-target-account",
+					Namespace: "default",
+				},
+				Spec: awsv1alpha1.S3BucketSpec{
+					BucketName:         "acme-immutable-account-123456",
+					Region:             "us-east-1",
+					TargetAWSAccountID: "111122223333",
+				},
+			}
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			})
+
+			resource.Spec.TargetAWSAccountID = "444455556666"
+			Expect(k8sClient.Update(ctx, resource)).NotTo(Succeed())
 		})
 	})
 })

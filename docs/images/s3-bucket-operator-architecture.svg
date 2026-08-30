@@ -1,0 +1,279 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="title description">
+  <title id="title">S3 Bucket Operator architecture and reconciliation flows</title>
+  <desc id="description">Three-panel diagram showing the operator runtime architecture, normal reconciliation flow, and deletion reconciliation flow.</desc>
+  <defs>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#326ce5"/>
+    </marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#238636"/>
+    </marker>
+    <marker id="arrow-red" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#cf222e"/>
+    </marker>
+    <marker id="arrow-orange" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#ff9900"/>
+    </marker>
+    <style>
+      .title { font: 700 38px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #1f2328; }
+      .panel-title { font: 700 23px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #1f2328; }
+      .label { font: 600 17px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #1f2328; text-anchor: middle; }
+      .small { font: 600 14px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #424a53; text-anchor: middle; }
+      .tiny { font: 600 12px "Comic Sans MS", "Bradley Hand", sans-serif; fill: #57606a; text-anchor: middle; }
+      .panel { fill: #ffffff; stroke: #1f2328; stroke-width: 2.5; rx: 18; }
+      .repo { fill: #f6f8fa; stroke: #57606a; stroke-width: 2; stroke-dasharray: 9 7; rx: 15; }
+      .box { fill: #ffffff; stroke: #326ce5; stroke-width: 2.5; rx: 12; }
+      .box-green { fill: #f0fff4; stroke: #238636; stroke-width: 2.5; rx: 12; }
+      .box-red { fill: #fff5f5; stroke: #cf222e; stroke-width: 2.5; rx: 12; }
+      .box-orange { fill: #fff8ef; stroke: #ff9900; stroke-width: 2.5; rx: 12; }
+      .decision { fill: #ffffff; stroke: #1f2328; stroke-width: 2.5; }
+      .optional { stroke-dasharray: 8 6; }
+      .blue { fill: none; stroke: #326ce5; stroke-width: 2.5; marker-end: url(#arrow-blue); }
+      .green { fill: none; stroke: #238636; stroke-width: 2.5; marker-end: url(#arrow-green); }
+      .red { fill: none; stroke: #cf222e; stroke-width: 2.5; marker-end: url(#arrow-red); }
+      .loop { stroke-dasharray: 7 6; }
+      .step-blue { fill: #326ce5; }
+      .step-green { fill: #238636; }
+      .step-red { fill: #cf222e; }
+      .step-text { font: 700 14px sans-serif; fill: white; text-anchor: middle; dominant-baseline: middle; }
+      .brand { font: 700 18px Arial, sans-serif; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <text x="800" y="52" class="title" text-anchor="middle">S3 Bucket Operator</text>
+
+  <!-- Panel 1: runtime architecture -->
+  <rect x="20" y="78" width="500" height="792" class="panel"/>
+  <circle cx="54" cy="112" r="20" class="step-blue"/>
+  <text x="54" y="112" class="step-text">1</text>
+  <text x="84" y="120" class="panel-title">Runtime architecture</text>
+
+  <rect x="70" y="205" width="170" height="72" class="box"/>
+  <text x="155" y="236" class="label">Go API + RBAC</text>
+  <text x="155" y="258" class="small">Kubebuilder markers</text>
+
+  <rect x="300" y="205" width="170" height="72" class="box"/>
+  <text x="385" y="236" class="label">Manifests</text>
+  <text x="385" y="258" class="small">CRD, RBAC, manager</text>
+
+  <path d="M240 241 C260 238 278 244 300 241" class="blue"/>
+  <text x="270" y="225" class="tiny">make manifests</text>
+
+  <rect x="300" y="326" width="170" height="82" class="box"/>
+  <circle cx="327" cy="366" r="20" fill="#326ce5"/>
+  <circle cx="327" cy="366" r="8" fill="none" stroke="#ffffff" stroke-width="2"/>
+  <path d="M327 348 V356 M327 376 V384 M309 366 H317 M337 366 H345 M314 353 L320 359 M334 373 L340 379 M340 353 L334 359 M320 373 L314 379" stroke="#ffffff" stroke-width="2"/>
+  <text x="410" y="354" class="small">Kubernetes API</text>
+  <text x="410" y="377" class="tiny">S3Bucket resources</text>
+  <text x="410" y="398" class="tiny">applied with kubectl</text>
+
+  <path d="M385 277 C388 293 382 308 385 326" class="blue"/>
+  <text x="430" y="303" class="tiny">apply</text>
+
+  <rect x="70" y="470" width="170" height="72" class="box"/>
+  <text x="155" y="503" class="label">Manager</text>
+  <text x="155" y="525" class="small">controller-runtime</text>
+
+  <rect x="70" y="615" width="170" height="72" class="box"/>
+  <text x="155" y="648" class="label">Reconciler</text>
+  <text x="155" y="670" class="small">idempotent control loop</text>
+
+  <path d="M155 542 C150 565 160 590 155 615" class="blue"/>
+  <text x="192" y="581" class="tiny">dispatch</text>
+
+  <path d="M240 494 C275 468 270 368 300 367" class="blue"/>
+  <text x="267" y="435" class="tiny">watch</text>
+
+  <path d="M240 642 C298 635 285 411 331 408" class="blue"/>
+  <text x="301" y="560" class="tiny">Get, Update,</text>
+  <text x="301" y="577" class="tiny">Status, finalizer</text>
+
+  <rect x="300" y="600" width="170" height="72" class="box-orange"/>
+  <text x="385" y="626" class="label">Target role</text>
+  <text x="385" y="648" class="small">tfc-automation-role</text>
+  <text x="385" y="665" class="tiny">spec.targetAWSAccountID</text>
+
+  <path d="M240 651 C260 634 278 638 300 636" fill="none" stroke="#ff9900" stroke-width="2.5" marker-end="url(#arrow-orange)"/>
+  <text x="270" y="617" class="tiny">STS AssumeRole</text>
+
+  <rect x="300" y="720" width="170" height="82" class="box-orange"/>
+  <g transform="translate(320 739)">
+    <ellipse cx="16" cy="6" rx="15" ry="6" fill="none" stroke="#ff9900" stroke-width="2"/>
+    <path d="M1 6 V30 C1 34 31 34 31 30 V6" fill="none" stroke="#ff9900" stroke-width="2"/>
+    <ellipse cx="16" cy="30" rx="15" ry="6" fill="none" stroke="#ff9900" stroke-width="2"/>
+  </g>
+  <text x="416" y="754" class="brand" fill="#232f3e">Amazon S3</text>
+  <text x="400" y="780" class="small">target account</text>
+  <text x="400" y="797" class="tiny">Head, Create, Put, Delete</text>
+
+  <path d="M385 672 L385 720" fill="none" stroke="#ff9900" stroke-width="2.5" marker-end="url(#arrow-orange)"/>
+  <text x="431" y="701" class="tiny">temporary credentials</text>
+
+  <rect x="45" y="745" width="90" height="54" class="box"/>
+  <text x="90" y="767" class="small">EKS Auth</text>
+  <text x="90" y="787" class="tiny">service</text>
+
+  <rect x="155" y="745" width="125" height="54" class="box"/>
+  <text x="218" y="767" class="small">Pod Identity</text>
+  <text x="218" y="787" class="tiny">source role</text>
+
+  <path d="M135 772 L155 772" class="blue"/>
+  <text x="145" y="755" class="tiny">1</text>
+  <path d="M218 745 C218 720 180 716 180 687" class="blue"/>
+  <text x="213" y="713" class="tiny">source credentials</text>
+
+  <!-- Panel 2: normal reconcile -->
+  <rect x="540" y="78" width="500" height="792" class="panel"/>
+  <circle cx="574" cy="112" r="20" class="step-green"/>
+  <text x="574" y="112" class="step-text">2</text>
+  <text x="604" y="120" class="panel-title">Normal reconciliation</text>
+
+  <rect x="650" y="154" width="280" height="48" class="box-green"/>
+  <circle cx="678" cy="178" r="14" class="step-green"/><text x="678" y="178" class="step-text">1</text>
+  <text x="790" y="184" class="label">Get S3Bucket</text>
+
+  <path d="M790 202 L790 232" class="green"/>
+  <polygon points="790,232 900,276 790,320 680,276" class="decision"/>
+  <circle cx="710" cy="276" r="14" class="step-green"/><text x="710" y="276" class="step-text">2</text>
+  <text x="790" y="282" class="label">Deleting?</text>
+  <text x="820" y="326" class="small" fill="#238636">No</text>
+  <path d="M790 320 L790 335" class="green"/>
+  <rect x="680" y="335" width="220" height="58" class="box-green"/>
+  <circle cx="705" cy="364" r="14" class="step-green"/><text x="705" y="364" class="step-text">3</text>
+  <text x="790" y="358" class="small">Assume target role</text>
+  <text x="790" y="380" class="small">create regional S3 client</text>
+
+  <path d="M790 393 L790 410" class="green"/>
+  <polygon points="790,410 900,454 790,498 680,454" class="decision"/>
+  <circle cx="710" cy="454" r="14" class="step-green"/><text x="710" y="454" class="step-text">4</text>
+  <text x="790" y="449" class="label">Finalizer</text>
+  <text x="790" y="470" class="label">present?</text>
+
+  <path d="M680 454 C625 454 625 507 652 520" class="green"/>
+  <text x="638" y="439" class="small">No</text>
+  <rect x="565" y="520" width="210" height="62" class="box-green"/>
+  <text x="670" y="547" class="label">Add finalizer</text>
+  <text x="670" y="569" class="small">Update, then return</text>
+
+  <path d="M790 498 C820 510 875 518 910 535" class="green"/>
+  <text x="824" y="510" class="small">Yes</text>
+  <polygon points="910,535 1005,574 910,613 815,574" class="decision"/>
+  <circle cx="840" cy="574" r="14" class="step-green"/><text x="840" y="574" class="step-text">5</text>
+  <text x="910" y="569" class="label">Bucket</text>
+  <text x="910" y="590" class="label">exists?</text>
+
+  <path d="M815 574 C765 574 754 612 754 628" class="green"/>
+  <text x="788" y="559" class="small">No</text>
+  <rect x="565" y="628" width="210" height="72" class="box-green"/>
+  <text x="670" y="654" class="label">Create bucket</text>
+  <text x="670" y="676" class="small">Status: Creating</text>
+  <text x="670" y="693" class="tiny">Return, retry after 10s</text>
+
+  <path d="M910 613 L910 638" class="green"/>
+  <text x="936" y="630" class="small">Yes</text>
+  <rect x="805" y="638" width="210" height="48" class="box-green"/>
+  <circle cx="830" cy="662" r="14" class="step-green"/><text x="830" y="662" class="step-text">6</text>
+  <text x="918" y="668" class="label">Sync versioning</text>
+
+  <path d="M910 686 L910 706" class="green"/>
+  <rect x="805" y="706" width="210" height="48" class="box-green"/>
+  <circle cx="830" cy="730" r="14" class="step-green"/><text x="830" y="730" class="step-text">7</text>
+  <text x="918" y="736" class="label">Sync tags</text>
+
+  <path d="M910 754 L910 774" class="green"/>
+  <rect x="805" y="774" width="210" height="48" class="box-green"/>
+  <circle cx="830" cy="798" r="14" class="step-green"/><text x="830" y="798" class="step-text">8</text>
+  <text x="918" y="794" class="label">Status: Ready</text>
+  <text x="918" y="813" class="tiny">Return, wait for event</text>
+
+  <path d="M670 700 C650 730 615 744 590 720 C555 685 557 251 650 180" class="green loop"/>
+  <path d="M805 798 C770 848 548 850 550 700 L550 260 C550 205 600 178 650 178" class="green loop"/>
+
+  <rect x="565" y="742" width="210" height="80" fill="#fff8ef" stroke="#ff9900" stroke-width="2" stroke-dasharray="7 5" rx="10"/>
+  <text x="670" y="767" class="small">AWS operation failure</text>
+  <text x="670" y="789" class="small">Status: Failed</text>
+  <text x="670" y="809" class="tiny">Return, retry after 30s</text>
+
+  <!-- Panel 3: deletion reconcile -->
+  <rect x="1060" y="78" width="520" height="792" class="panel"/>
+  <circle cx="1094" cy="112" r="20" class="step-red"/>
+  <text x="1094" y="112" class="step-text">3</text>
+  <text x="1124" y="120" class="panel-title">Deletion reconciliation</text>
+
+  <rect x="1180" y="154" width="280" height="48" class="box-red"/>
+  <circle cx="1208" cy="178" r="14" class="step-red"/><text x="1208" y="178" class="step-text">1</text>
+  <text x="1320" y="184" class="label">Get S3Bucket</text>
+
+  <path d="M1320 202 L1320 222" class="red"/>
+  <rect x="1180" y="222" width="280" height="58" class="box-red"/>
+  <circle cx="1208" cy="251" r="14" class="step-red"/><text x="1208" y="251" class="step-text">2</text>
+  <text x="1320" y="247" class="label">Status: Deleting</text>
+  <text x="1320" y="268" class="small">Update status</text>
+
+  <path d="M1320 280 L1320 300" class="red"/>
+  <polygon points="1320,300 1430,340 1320,380 1210,340" class="decision"/>
+  <circle cx="1238" cy="340" r="14" class="step-red"/><text x="1238" y="340" class="step-text">3</text>
+  <text x="1320" y="335" class="label">Finalizer</text>
+  <text x="1320" y="356" class="label">present?</text>
+
+  <path d="M1210 340 C1145 340 1143 397 1170 410" class="red"/>
+  <text x="1178" y="326" class="small">No</text>
+  <rect x="1090" y="410" width="170" height="48" class="box-red"/>
+  <text x="1175" y="440" class="label">Return</text>
+
+  <path d="M1320 380 L1320 410" class="red"/>
+  <text x="1348" y="399" class="small">Yes</text>
+  <rect x="1280" y="410" width="260" height="48" class="box-red"/>
+  <circle cx="1308" cy="434" r="14" class="step-red"/><text x="1308" y="434" class="step-text">4</text>
+  <text x="1410" y="440" class="small">Assume role + S3 client</text>
+
+  <path d="M1410 458 L1410 478" class="red"/>
+  <polygon points="1410,478 1500,514 1410,550 1320,514" class="decision"/>
+  <circle cx="1345" cy="514" r="14" class="step-red"/><text x="1345" y="514" class="step-text">5</text>
+  <text x="1410" y="509" class="label">Bucket</text>
+  <text x="1410" y="530" class="label">exists?</text>
+
+  <path d="M1320 514 C1268 514 1248 552 1250 574" class="red"/>
+  <text x="1289" y="500" class="small">No</text>
+
+  <path d="M1410 550 L1410 570" class="red"/>
+  <text x="1437" y="564" class="small">Yes</text>
+  <polygon points="1410,570 1500,606 1410,642 1320,606" class="decision"/>
+  <circle cx="1345" cy="606" r="14" class="step-red"/><text x="1345" y="606" class="step-text">6</text>
+  <text x="1410" y="601" class="label">forceDelete</text>
+  <text x="1410" y="622" class="label">enabled?</text>
+
+  <path d="M1500 606 C1542 606 1542 648 1500 662" class="red"/>
+  <text x="1520" y="592" class="small">Yes</text>
+  <rect x="1300" y="662" width="240" height="58" class="box-red optional"/>
+  <circle cx="1327" cy="691" r="14" class="step-red"/><text x="1327" y="691" class="step-text">7</text>
+  <text x="1420" y="687" class="label">Empty bucket</text>
+  <text x="1420" y="708" class="tiny">versions + delete markers</text>
+
+  <path d="M1320 606 C1270 620 1262 754 1300 762" class="red"/>
+  <text x="1288" y="592" class="small">No</text>
+  <path d="M1420 720 L1420 738" class="red"/>
+  <rect x="1300" y="738" width="240" height="48" class="box-red"/>
+  <circle cx="1327" cy="762" r="14" class="step-red"/><text x="1327" y="762" class="step-text">8</text>
+  <text x="1420" y="768" class="label">Delete bucket</text>
+
+  <path d="M1250 574 C1180 625 1188 798 1280 812" class="red"/>
+  <path d="M1420 786 L1420 804" class="red"/>
+  <rect x="1280" y="804" width="280" height="48" class="box-red"/>
+  <circle cx="1308" cy="828" r="14" class="step-red"/><text x="1308" y="828" class="step-text">9</text>
+  <text x="1420" y="824" class="label">Remove finalizer + Update</text>
+  <text x="1420" y="843" class="tiny">Success or bucket not found</text>
+
+  <rect x="1090" y="498" width="180" height="88" fill="#fff8ef" stroke="#ff9900" stroke-width="2" stroke-dasharray="7 5" rx="10"/>
+  <text x="1180" y="522" class="small">Client init failure</text>
+  <text x="1180" y="544" class="tiny">Update condition</text>
+  <text x="1180" y="564" class="tiny">Retry after 30s</text>
+
+  <rect x="1090" y="610" width="180" height="88" fill="#fff8ef" stroke="#ff9900" stroke-width="2" stroke-dasharray="7 5" rx="10"/>
+  <text x="1180" y="634" class="small">Delete failure</text>
+  <text x="1180" y="656" class="tiny">Update condition</text>
+  <text x="1180" y="676" class="tiny">Retry after 15s</text>
+
+  <text x="800" y="889" class="tiny">Solid arrows show control flow. Dashed boxes and arrows show conditional or retry behavior.</text>
+</svg>

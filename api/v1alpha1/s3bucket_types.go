@@ -36,6 +36,13 @@ type S3BucketSpec struct {
 	// +kubebuilder:validation:Required
 	Region string `json:"region"`
 
+	// targetAWSAccountID is the 12-digit AWS account ID where the bucket is managed.
+	// The controller assumes arn:aws:iam::<account-id>:role/tfc-automation-role in this account.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern=`^[0-9]{12}$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="targetAWSAccountID is immutable"
+	TargetAWSAccountID string `json:"targetAWSAccountID"`
+
 	// versioning enables S3 versioning when true.
 	// +kubebuilder:default=false
 	// +optional

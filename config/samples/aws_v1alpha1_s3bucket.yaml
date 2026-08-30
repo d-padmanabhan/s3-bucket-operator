@@ -8,6 +8,7 @@ metadata:
 spec:
   bucketName: my-app-assets-dev-123456
   region: us-east-1
+  targetAWSAccountID: "111122223333"
   versioning: true
   forceDelete: false
   tags:
